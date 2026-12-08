@@ -20,13 +20,16 @@ DiffModification(
   p.cutoff = 0.05,
   pseudo.count = 0.125,
   eps = 1e-04,
-  shrink_lambda = 0
+  shrink_lambda = 0,
+  lfc.thresh = log2(1.3)
 )
 ```
 
 ## Arguments
 
 - object:
+
+  A Gretool object containing counts and enrichment results.
 
 - col.data:
 
@@ -65,6 +68,11 @@ DiffModification(
   Enrich library id, must be consistent with the enrich column of
   `col.data`, e.g., "Enrich".
 
+- norm:
+
+  Reserved for compatibility; currently unused. Select normalization
+  using `norm.method`.
+
 - adjust:
 
   Whether to perform adjustment based on input expression levels.
@@ -86,6 +94,17 @@ DiffModification(
   Factor to control the shrinkage of expression size factor from input,
   default: 0.
 
+- lfc.thresh:
+
+  Log2 fold-change threshold for significant differential modification,
+  default: log2(1.3).
+
 ## Value
 
-List of differential modification results
+Named list of differential modification tables, in the order of
+`contrast.df`, named `Group1_vs_Group2` (made unique if necessary). Each
+table contains group-specific enrichment logFC and FDR, their logFC
+difference (Group1 minus Group2), and `mod.logFC` and `mod.FDR` from the
+differential modification test. Tested genes without enrichment
+estimates are retained with missing enrichment values and
+classification.

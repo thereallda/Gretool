@@ -77,4 +77,23 @@ edgeRDE(
 ## Value
 
 List containing differential analysis object, result table and filtered
-result table.
+result table. Tables produced with `contrast.df` also contain
+`logFC.SE`, the approximate model-based standard error of the underlying
+unshrunk log2 contrast. It is NA when the fitted information matrix is
+singular or the estimate is non-finite.
+
+## Details
+
+For each gene and contrast vector c, `logFC.SE` is
+`sqrt(t(c) %*% solve(t(X) %*% W %*% X) %*% c) / log(2)`, where X is the
+fitted design and W has diagonal entries `mu / (1 + dispersion * mu)`
+(multiplied by observation weights, if supplied in the fit). Fitted
+means are denoted by mu. The calculation treats estimated dispersions,
+normalization offsets, and adjustment factors as fixed.
+
+Existing `logFC` values retain the shrinkage controlled by
+`prior.count`. Thus, when `prior.count > 0`, `logFC.SE` is not the exact
+standard error of that shrunken estimate and should not be used directly
+to form a confidence interval centered on it. With `prior.count = 0`,
+the estimate and standard error refer to the same unshrunk contrast.
+Tests specified through `coef` are unchanged.

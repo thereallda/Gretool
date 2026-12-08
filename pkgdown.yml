@@ -1,9 +1,9 @@
-pandoc: 3.1.11
-pkgdown: 2.2.0
+pandoc: 3.8.3
+pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   Tutorial: Tutorial.html
-last_built: 2026-01-04T17:41Z
+last_built: 2026-12-08T04:17Z
 urls:
   reference: https://thereallda.github.io/Gretool/reference
   article: https://thereallda.github.io/Gretool/articles

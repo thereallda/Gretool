@@ -7,9 +7,11 @@ Merge differential modification data with enrichment data
 ``` r
 .mergeDiffModWithEnrich(
   diffmod_res,
-  enrich_list,
-  contrast_name,
-  fc.thresh = log2(1.2),
+  enrich1,
+  enrich2,
+  group1,
+  group2,
+  lfc.thresh = log2(1.2),
   p.thresh = 0.05
 )
 ```
@@ -20,17 +22,17 @@ Merge differential modification data with enrichment data
 
   Table of differential modification results from `DiffModification`.
 
-- enrich_list:
+- enrich1, enrich2:
 
-  Enriched genes from `FindEnrichment`
+  Enrichment result tables for Group1 and Group2.
 
-- contrast_name:
+- group1, group2:
 
-  Contrast name, e.g., "A_B".
+  Explicit biological group labels; these are never split.
 
-- fc.thresh:
+- lfc.thresh:
 
-  Fold-change threshold for significant differential modification.
+  Log2 fold-change threshold for significant differential modification.
 
 - p.thresh:
 
@@ -38,4 +40,4 @@ Merge differential modification data with enrichment data
 
 ## Value
 
-list
+A merged data frame retaining all tested genes.

@@ -41,5 +41,5 @@ estimated sequencing depth. a vector. their product is 1.
 ``` r
 mat <- matrix(rnbinom(300, mu=100, size=1), ncol=5)
 PS.Est.Depth(mat)
-#> [1] 1.3508303 1.0316168 0.9758812 0.8248881 0.8914332
+#> [1] 1.3929053 1.0767802 0.9736520 0.7609921 0.8998445
 ```

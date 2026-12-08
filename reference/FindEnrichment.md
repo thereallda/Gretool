@@ -12,7 +12,8 @@ FindEnrichment(
   logfc.cutoff = 1,
   p.cutoff = 0.05,
   only.pos = TRUE,
-  ...
+  ...,
+  biology.colname = NULL
 )
 ```
 
@@ -50,6 +51,17 @@ FindEnrichment(
 
   Additional parameters can be passed to `edgeRDE`.
 
+- biology.colname:
+
+  Optional biological group column in the object's sample metadata. By
+  default, use `bio` if present; otherwise infer the group by removing
+  the exact terminal `.<assay>` from each condition label. Each
+  biological group must have one input condition and one enrichment
+  condition.
+
 ## Value
 
-updated object
+Updated object, with enrichment result names preserved and an explicit
+condition-to-result mapping saved in `parameter$enrichment_map[[slot]]`.
+Enrichment tables include `logFC.SE`; see `edgeRDE` for its
+approximation and interpretation when logFC shrinkage is enabled.

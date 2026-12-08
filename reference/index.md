@@ -74,6 +74,8 @@
   : Accessor of normalization score
 - [`listNormalization()`](https://thereallda.github.io/Gretool/reference/listNormalization.md)
   : Accessor of normalization methods
+- [`metadata`](https://thereallda.github.io/Gretool/reference/metadata.md)
+  : Example sample metadata
 - [`normDESeq()`](https://thereallda.github.io/Gretool/reference/normDESeq.md)
   : Perform DESeq normalization
 - [`normPossionSeq()`](https://thereallda.github.io/Gretool/reference/normPossionSeq.md)

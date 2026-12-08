@@ -12,6 +12,8 @@ Size factor based on input expression
 
 - data_input:
 
+  Input count matrix with genes in rows and samples in columns.
+
 - eps:
 
   see description in `DiffModification`
