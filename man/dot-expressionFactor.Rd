@@ -7,7 +7,7 @@
 .expressionFactor(data_input, eps = 1e-04)
 }
 \arguments{
-\item{data_input}{}
+\item{data_input}{Input count matrix with genes in rows and samples in columns.}
 
 \item{eps}{see description in \code{DiffModification}}
 }

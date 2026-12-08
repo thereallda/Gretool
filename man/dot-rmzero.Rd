@@ -7,7 +7,7 @@
 .rmzero(x, eps = 1e-04)
 }
 \arguments{
-\item{x}{}
+\item{x}{Numeric vector of counts to make strictly positive.}
 
 \item{eps}{see description in \code{DiffModification}}
 }

@@ -4,3 +4,6 @@
 ^docs$
 ^pkgdown$
 ^\.github$
+(^|/)\.DS_Store$
+^Gretool_[^/]*\.tar\.gz$
+^[^/]+\.Rcheck$

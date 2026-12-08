@@ -165,6 +165,7 @@ Each enrichment table is a `data.frame` with a list of genes as rows, and associ
 
 -   `GeneID`: ID of genes.
 -   `logFC`: log2 fold-change between enrichment and input samples. Positive values indicate that the gene is more highly enriched in the enrichment group.
+-   `logFC.SE`: approximate model-based standard error of the underlying unshrunk log2 fold-change, conditional on estimated dispersion and normalization. With the default positive `prior.count`, the reported `logFC` is shrunken, so this is not its exact standard error. Use `prior.count = 0` for an unshrunk estimate on the same basis as this standard error.
 -   `logCPM`: log2 CPM (counts per million) of the average expression of all samples.
 -   `LR`: Likelihood ratio of the likelihood ratio test.
 -   `PValue`: p-value from the likelihood ratio test.
@@ -222,6 +223,48 @@ ggplot(diff_mod_enrich, aes(T.logFC,H.logFC, color=mod.type)) +
   labs(color='', 
        title='H vs T')
 ```
+
+## Synthetic RNA enrichment
+
+Provide synthetic RNA IDs when creating the object. `synEnrichment()` identifies
+input and enrichment libraries using the `enrich` metadata column and the
+object's `input.id` and `enrich.id`. It summarizes each biological group separately.
+
+Unequal library sizes are supported. The estimate is the ratio of the libraries'
+mean normalized counts, with a configurable pseudocount (default 1) added to
+each mean. With `log=TRUE`, the estimate and its standard error use log2 units.
+
+```{r}
+syn_counts <- rbind(
+  Gene1 = c(100, 120, 150, 180, 210),
+  Syn1 = c(10, 14, 20, 24, 28)
+)
+colnames(syn_counts) <- paste0("sample", 1:5)
+syn_meta <- data.frame(
+  condition = c(rep("A.Input", 2), rep("A.Enrich", 3)),
+  enrich = c(rep("Input", 2), rep("Enrich", 3)),
+  bio = "A",
+  row.names = colnames(syn_counts)
+)
+syn_object <- createGretool(syn_counts, syn_meta, synthetic.id = "Syn1")
+synEnrichment(syn_object, method = "Raw", pseudo.count = 1)
+```
+
+The result is a data frame with `GeneID`, `bio`, `n_input`, `n_enrich`,
+`mean_input`, `mean_enrich`, `enrichment`, and `se`. This summary table replaces
+the matrix returned by versions before 1.1.0. Set `log=FALSE` to return fold
+changes and standard errors on the fold-change scale.
+
+The standard error uses a first-order approximation from replicate variances
+and sample sizes, treating normalization factors as fixed. It estimates uncertainty
+in the enrichment estimate, rather than the spread of individual replicate
+ratios. If either library has fewer than two samples, `se` is `NA`.
+
+Libraries are independent by default. For truly paired samples, add a pair ID
+column to the object's sample metadata and pass its name with `pair.colname`.
+Each ID must identify exactly one input and one enrichment sample within a
+biological group; covariance between those matched counts then contributes to
+the standard error. Equal sample counts alone do not establish pairing.
 
 ## Session Info
 

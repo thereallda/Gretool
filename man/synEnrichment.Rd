@@ -4,18 +4,61 @@
 \alias{synEnrichment}
 \title{Enrichment level of synthetic RNA}
 \usage{
-synEnrichment(object, method = "TC", log = TRUE)
+synEnrichment(
+  object,
+  method = "TC",
+  log = TRUE,
+  pseudo.count = 1,
+  biology.colname = NULL,
+  pair.colname = NULL
+)
 }
 \arguments{
-\item{object}{object.}
+\item{object}{A Gretool object with synthetic RNA IDs supplied at construction.}
 
-\item{method}{Which normalization methods to perform.}
+\item{method}{Normalization method, such as \code{Raw}, \code{TC}, or
+\code{TC_RUVs_k1}.}
 
-\item{log}{Whether to return \code{log2} values, default: TRUE.}
+\item{log}{Whether to return enrichment and its standard error on the log2
+scale (default: TRUE); otherwise return the fold-change scale.}
+
+\item{pseudo.count}{Positive offset added to each library's mean normalized
+count before calculating the ratio, default: 1.}
+
+\item{biology.colname}{Optional biological group column in \code{colData}.
+Use \code{bio} if present; otherwise infer groups from the exact terminal
+\code{.<assay>} in condition labels.}
+
+\item{pair.colname}{Optional column identifying matched input/enrichment pairs
+within each biological group. Each ID must occur once in each library.
+NULL (default) treats libraries as independent, even if sizes are equal.}
 }
 \value{
-enrichment level of synthetic RNA
+A data frame with one row per synthetic RNA and biological group:
+\code{GeneID}, \code{bio}, \code{n_input}, \code{n_enrich}, \code{mean_input},
+\code{mean_enrich}, \code{enrichment}, and \code{se}. The last two columns
+use the scale selected by \code{log}. This replaces the sample-level matrix
+returned before version 1.1.0.
 }
 \description{
 Enrichment level of synthetic RNA
+}
+\details{
+Libraries are identified by exact matches between the \code{enrich}
+column in \code{colData} and the object's \code{input.id}/\code{enrich.id}.
+Enrichment is calculated separately for each synthetic RNA and biological
+group as \code{(mean_enrich + pseudo.count) / (mean_input + pseudo.count)}.
+Unequal sample sizes are supported for independent libraries.
+
+The standard error is a first-order (delta-method) approximation. Let E and
+I be the library means, vE and vI their sample variances, nE and nI their
+sizes, and p the pseudocount. For independent libraries, relative variance
+is \code{vE / (nE * (E+p)^2) + vI / (nI * (I+p)^2)}. Its square root is
+divided by \code{log(2)} for the log2 standard error, or multiplied by the
+fold change for the fold-change standard error. Explicitly paired libraries
+additionally subtract \code{2 * cEI / (n * (E+p) * (I+p))}, where cEI is
+the sample covariance of paired replicate counts.
+Uncertainty treats fitted normalization factors as fixed. If either library
+has fewer than two samples, \code{se} is NA. This is the standard error of
+the estimated enrichment, not the standard deviation of individual ratios.
 }

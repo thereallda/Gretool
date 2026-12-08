@@ -1,6 +1,6 @@
 #' Differential modification by linear model test
 #'
-#' @param object 
+#' @param object A Gretool object containing counts and enrichment results.
 #' @param col.data \code{data.frame} with at least three columns (indicate condition, enrich and biological groups). 
 #'   Rows of \code{col.data} correspond to columns of \code{data}. 
 #' @param contrast.df Data frame of contrast, where extracting results as 
@@ -11,13 +11,21 @@
 #' @param biology.colname Name of the biological column in \code{col.data}, e.g., "bio". 
 #' @param input.id Input library id, must be consistent with the enrich column of \code{col.data}, e.g., "Input". 
 #' @param enrich.id Enrich library id, must be consistent with the enrich column of \code{col.data}, e.g., "Enrich".  
+#' @param norm Reserved for compatibility; currently unused. Select normalization
+#'   using \code{norm.method}.
 #' @param adjust Whether to perform adjustment based on input expression levels.
 #' @param p.cutoff P values Cutoff for significant differential modification genes. 
 #' @param pseudo.count Minimal offset to prevent negative values. 
 #' @param eps Threshold to prevent negative values, default: 1e-4
 #' @param shrink_lambda Factor to control the shrinkage of expression size factor from input, default: 0. 
+#' @param lfc.thresh Log2 fold-change threshold for significant differential modification, default: log2(1.3).
 #'
-#' @return List of differential modification results
+#' @return Named list of differential modification tables, in the order of
+#'   \code{contrast.df}, named \code{Group1_vs_Group2} (made unique if necessary).
+#'   Each table contains group-specific enrichment logFC and FDR, their logFC
+#'   difference (Group1 minus Group2), and \code{mod.logFC} and \code{mod.FDR}
+#'   from the differential modification test. Tested genes without enrichment
+#'   estimates are retained with missing enrichment values and classification.
 #' @export
 #'
 DiffModification <- function(object,
@@ -34,9 +42,23 @@ DiffModification <- function(object,
                              p.cutoff = 0.05,
                              pseudo.count = 0.125,
                              eps = 1e-4,
-                             shrink_lambda=0
+                             shrink_lambda=0,
+                             lfc.thresh = log2(1.3)
 ) {
-  
+  required <- c("condition", assay.colname, biology.colname)
+  if (!all(required %in% colnames(col.data))) {
+    stop("col.data must contain: ", paste(required, collapse = ", "), ".")
+  }
+  if (!is.data.frame(contrast.df) || ncol(contrast.df) != 2L || nrow(contrast.df) == 0L) {
+    stop("contrast.df must be a non-empty data frame with two columns: Group1 and Group2.")
+  }
+  contrast.df[] <- lapply(contrast.df, as.character)
+  colnames(contrast.df) <- c("Group1", "Group2")
+  if (anyNA(contrast.df) || any(!nzchar(as.matrix(contrast.df))) ||
+      any(contrast.df$Group1 == contrast.df$Group2)) {
+    stop("Each contrast must specify two distinct, non-missing biological groups.")
+  }
+
   if (!is.null(norm.method)) {
     data <- Gretool::Counts(object, slot='sample', method=norm.method)
   } else {
@@ -44,25 +66,47 @@ DiffModification <- function(object,
   }
   
   if (!is.null(test.gene.id)) {
-    data <- data[rownames(data) %in% test.gene.id,]
-  } else {
-    data <- data
+    data <- data[rownames(data) %in% test.gene.id, , drop = FALSE]
   }
-  
+
+  if (nrow(col.data) != ncol(data) ||
+      !identical(as.character(col.data$condition), as.character(object$condition))) {
+    stop("Rows of col.data must correspond to the count columns in the same sample order.")
+  }
+  bio_groups <- as.character(col.data[[biology.colname]])
+  groups <- unique(c(contrast.df$Group1, contrast.df$Group2))
+  if (!all(groups %in% bio_groups)) {
+    stop("Contrast groups are missing from col.data: ",
+         paste(setdiff(groups, bio_groups), collapse = ", "), ".")
+  }
+  res.ls <- getEnrichment(object, slot = "sample", filter = FALSE)
+  if (!length(res.ls)) {
+    stop("Run FindEnrichment before DiffModification.")
+  }
+  enrichment.map <- .enrichmentMap(col.data, assay.colname, biology.colname,
+                                   input.id, enrich.id)
+  enrichment.map <- .resolveEnrichmentMap(
+    enrichment.map, res.ls, object@parameter$enrichment_map$sample
+  )
+
   # split data
-  data_enrich <- data[,grep(enrich.id, col.data[,assay.colname])]
-  data_input <- data[,grep(input.id, col.data[,assay.colname])]
+  enrich.idx <- as.character(col.data[[assay.colname]]) == enrich.id
+  input.idx <- as.character(col.data[[assay.colname]]) == input.id
+  data_enrich <- data[, enrich.idx, drop = FALSE]
+  data_input <- data[, input.idx, drop = FALSE]
   
   # adjust enrich data by normalized input data
   if (adjust) {
+    if (!identical(bio_groups[enrich.idx], bio_groups[input.idx])) {
+      stop("Input and enrichment samples must be paired in the same biological group order for adjustment.")
+    }
     # compute gene-wise size factor
     sizeF <- .expressionFactor(data_input, eps=eps)
     sizeF <- .shrinkClip(sizeF, shrink_lambda = shrink_lambda)
     data_enrich <- data_enrich / sizeF
   }
   # design matrix
-  bio_group <- col.data[grep(enrich.id, col.data[,assay.colname]), biology.colname]
-  design_df <- data.frame(condition=bio_group)
+  bio_group <- bio_groups[enrich.idx]
   
   # differential test based on linear model
   deg <- edgeRDE(round(data_enrich),
@@ -72,35 +116,32 @@ DiffModification <- function(object,
                  norm.factors = rep(1, ncol(data_enrich)), # no normalization during testing
                  only.pos = F)
   
-  # get enrichment data 
-  if (!is.null(object@enrichment)) {
-    res.ls <- getEnrichment(object, slot="sample", filter=F)
-    names(res.ls) <- gsub('\\..*','',names(res.ls))
-    # get enriched genes
-    # res.sig.ls <- getEnrichment(object, slot="sample", filter=T)
-    # enrich_ids <- unique(unlist(lapply(res.sig.ls, function(x) x$GeneID)))
-  } else {
-    stop('You should perform `FindEnrichment` before `DiffEnrichment`.')
+  if (length(deg$res.ls) != nrow(contrast.df)) {
+    stop("The differential result count does not match the rows of contrast.df.")
   }
-  
-  megred <- lapply(names(deg$res.ls), function(i) {
+
+  merged <- lapply(seq_len(nrow(contrast.df)), function(i) {
+    group1 <- contrast.df$Group1[i]
+    group2 <- contrast.df$Group2[i]
     df1 <- .mergeDiffModWithEnrich(
       diffmod_res = deg$res.ls[[i]],
-      enrich_list = res.ls,
-      fc.thresh = log2(1.3),
-      contrast_name = i
+      enrich1 = res.ls[[enrichment.map$result.name[match(group1, enrichment.map$bio)]]],
+      enrich2 = res.ls[[enrichment.map$result.name[match(group2, enrichment.map$bio)]]],
+      group1 = group1,
+      group2 = group2,
+      lfc.thresh = lfc.thresh,
+      p.thresh = p.cutoff
     )
-    # df1 <- subset(df1, GeneID %in% enrich_ids)
-    df1$logFC <- df1$logCPM <- NULL
+    df1$logCPM <- NULL
     return(df1)
   })
-  return(megred)
-  # return(list(deg, res.ls))
+  names(merged) <- make.unique(paste(contrast.df$Group1, contrast.df$Group2, sep = "_vs_"))
+  return(merged)
 }
 
 #' Size factor based on input expression
 #'
-#' @param data_input 
+#' @param data_input Input count matrix with genes in rows and samples in columns.
 #' @param eps see description in \code{DiffModification}
 #'
 #' @return vector of expression factors
@@ -135,7 +176,7 @@ DiffModification <- function(object,
 
 #' Remove 0 from vector
 #'
-#' @param x 
+#' @param x Numeric vector of counts to make strictly positive.
 #' @param eps see description in \code{DiffModification}
 #'
 #' @return vector
@@ -148,52 +189,59 @@ DiffModification <- function(object,
 #' Merge differential modification data with enrichment data
 #'
 #' @param diffmod_res Table of differential modification results from \code{DiffModification}.
-#' @param enrich_list Enriched genes from \code{FindEnrichment}
-#' @param contrast_name Contrast name, e.g., "A_B".
-#' @param fc.thresh Fold-change threshold for significant differential modification. 
+#' @param enrich1,enrich2 Enrichment result tables for Group1 and Group2.
+#' @param group1,group2 Explicit biological group labels; these are never split.
+#' @param lfc.thresh Log2 fold-change threshold for significant differential modification.
 #' @param p.thresh P values threshold for significant differential modification. 
 #'
-#' @return list 
+#' @return A merged data frame retaining all tested genes.
 .mergeDiffModWithEnrich <- function(
-    diffmod_res,      
-    enrich_list,     
-    contrast_name,   
-    fc.thresh = log2(1.2),
+    diffmod_res,
+    enrich1,
+    enrich2,
+    group1,
+    group2,
+    lfc.thresh = log2(1.2),
     p.thresh = 0.05
 ) {
-  # Extract the two condition names from contrast name
-  parts <- unlist(strsplit(contrast_name, "_"))
-  cond1 <- parts[1]
-  cond2 <- parts[2]
-  
-  # Pull enrichment DE results for both conditions
-  if (any(!parts %in% names(enrich_list))) {
-    stop('Differential group names must align with group names in conditions.')
+  tables <- list(diffmod_res = diffmod_res, enrich1 = enrich1, enrich2 = enrich2)
+  for (label in names(tables)) {
+    tab <- tables[[label]]
+    if (!is.data.frame(tab) || !all(c("GeneID", "logFC", "FDR") %in% names(tab))) {
+      stop(label, " must contain GeneID, logFC, and FDR columns.")
+    }
+    if (anyNA(tab$GeneID) || anyDuplicated(tab$GeneID)) {
+      stop(label, " must contain unique, non-missing GeneID values.")
+    }
+  }
+
+  enr1 <- enrich1[, c("GeneID", "logFC", "FDR"), drop = FALSE]
+  enr2 <- enrich2[, c("GeneID", "logFC", "FDR"), drop = FALSE]
+
+  # rename for clarity
+  colnames(enr1)[2:3] <- paste0(group1, c(".logFC", ".FDR"))
+  colnames(enr2)[2:3] <- paste0(group2, c(".logFC", ".FDR"))
+  names(diffmod_res)[names(diffmod_res) == "logFC"] <- "mod.logFC"
+  names(diffmod_res)[names(diffmod_res) == "FDR"] <- "mod.FDR"
+  enrichment.cols <- c(names(enr1)[-1], names(enr2)[-1])
+  if (anyDuplicated(enrichment.cols) || any(enrichment.cols %in% names(diffmod_res))) {
+    stop("Group labels produce overlapping result column names.")
   }
   
-  enr1 <- enrich_list[[cond1]][, c("GeneID", "logFC", "FDR")]
-  enr2 <- enrich_list[[cond2]][, c("GeneID", "logFC", "FDR")]
-  
-  # rename for clarity
-  colnames(enr1)[2:3] <- paste0(cond1, c(".logFC", ".FDR"))
-  colnames(enr2)[2:3] <- paste0(cond2, c(".logFC", ".FDR"))
-  
   # Merge everything
-  merged <- enr1 %>%
-    left_join(enr2, by = "GeneID") %>%
-    left_join(diffmod_res, by = "GeneID")
+  merged <- diffmod_res %>%
+    left_join(enr1, by = "GeneID") %>%
+    left_join(enr2, by = "GeneID")
   
   # Compute enrichment FC difference
-  merged$logFC.diff <- merged[[paste0(cond1, ".logFC")]] -
-    merged[[paste0(cond2, ".logFC")]]
-  
-  # rename mod FDR if needed
-  names(merged)[names(merged) == "FDR"] <- "mod.FDR"
+  merged$logFC.diff <- merged[[paste0(group1, ".logFC")]] -
+    merged[[paste0(group2, ".logFC")]]
   
   # Classify Up / Down / NS
   merged$mod.type <- "NS"
-  merged$mod.type[which(merged$logFC.diff >= fc.thresh & merged$mod.FDR < p.thresh)] <- "Up"
-  merged$mod.type[which(merged$logFC.diff <= -fc.thresh & merged$mod.FDR < p.thresh)] <- "Down"
+  merged$mod.type[is.na(merged$logFC.diff) | is.na(merged$mod.FDR)] <- NA_character_
+  merged$mod.type[which(merged$logFC.diff >= lfc.thresh & merged$mod.FDR < p.thresh)] <- "Up"
+  merged$mod.type[which(merged$logFC.diff <= -lfc.thresh & merged$mod.FDR < p.thresh)] <- "Down"
   merged$mod.type <- factor(merged$mod.type, levels=c('Up','Down','NS'))
   merged <- merged[order(merged$mod.type, decreasing = T),]
   return(merged)
@@ -362,6 +410,108 @@ normRUV <- function(data,
   ))
 }
 
+# Build one explicit enrichment/input condition pair per biological group.
+.enrichmentMap <- function(col.data, assay.colname, biology.colname = NULL,
+                           input.id = "Input", enrich.id = "Enrich") {
+  if (!all(c("condition", assay.colname) %in% colnames(col.data))) {
+    stop("Metadata must contain condition and ", assay.colname, " columns.")
+  }
+  if (is.null(biology.colname) && "bio" %in% colnames(col.data)) {
+    biology.colname <- "bio"
+  }
+  if (!is.null(biology.colname) && !biology.colname %in% colnames(col.data)) {
+    stop("Biological group column not found: ", biology.colname, ".")
+  }
+  assay <- as.character(col.data[[assay.colname]])
+  condition <- as.character(col.data$condition)
+  if (anyNA(assay) || anyNA(condition) || any(!nzchar(condition))) {
+    stop("Assay and condition labels must be non-missing and non-empty.")
+  }
+  keep <- assay %in% c(input.id, enrich.id)
+  assay <- assay[keep]
+  condition <- condition[keep]
+  if (!length(condition)) {
+    stop("No input or enrichment samples match the supplied assay labels.")
+  }
+  if (is.null(biology.colname)) {
+    # Support older objects using the documented '<group>.<assay>' convention.
+    suffix <- paste0(".", assay)
+    if (!all(endsWith(condition, suffix))) {
+      stop("Provide a biological group column through biology.colname; ",
+           "otherwise condition labels must end with .<assay>.")
+    }
+    bio <- substr(condition, 1L, nchar(condition) - nchar(suffix))
+  } else {
+    bio <- as.character(col.data[[biology.colname]])[keep]
+  }
+  if (anyNA(bio) || any(!nzchar(bio))) {
+    stop("Biological group labels must be non-missing and non-empty.")
+  }
+  annotation <- unique(data.frame(condition, assay, bio, stringsAsFactors = FALSE))
+  if (anyDuplicated(annotation$condition)) {
+    stop("Each condition must identify exactly one assay and biological group.")
+  }
+  groups <- unique(bio)
+  rows <- lapply(groups, function(group) {
+    input <- unique(condition[bio == group & assay == input.id])
+    enrich <- unique(condition[bio == group & assay == enrich.id])
+    if (length(input) != 1L || length(enrich) != 1L) {
+      stop("Biological group '", group,
+           "' must have exactly one input condition and one enrichment condition.")
+    }
+    data.frame(bio = group, enrich.condition = enrich, input.condition = input,
+               result.name = paste(enrich, input, sep = "_"), stringsAsFactors = FALSE)
+  })
+  mapping <- do.call(rbind, rows)
+  if (anyDuplicated(mapping$result.name)) {
+    stop("Enrichment condition pairs produce duplicate result names.")
+  }
+  mapping
+}
+
+# Resolve exact result keys, using saved contrast metadata when available.
+.resolveEnrichmentMap <- function(mapping, results, stored = NULL) {
+  keys <- names(results)
+  if (is.null(keys) || anyNA(keys) || any(!nzchar(keys)) || anyDuplicated(keys)) {
+    stop("Enrichment results must have unique, non-empty names; rerun FindEnrichment.")
+  }
+  if (!is.null(stored)) {
+    required <- c("enrich.condition", "input.condition", "result.name")
+    if (!is.data.frame(stored) || !all(required %in% names(stored)) ||
+        anyNA(stored[, required, drop = FALSE])) {
+      stop("Saved enrichment mapping is invalid; rerun FindEnrichment.")
+    }
+    mapping$result.name <- vapply(seq_len(nrow(mapping)), function(i) {
+      hit <- which(stored$enrich.condition == mapping$enrich.condition[i] &
+                   stored$input.condition == mapping$input.condition[i])
+      if (length(hit) != 1L) {
+        stop("Missing or ambiguous saved enrichment mapping for biological group '",
+             mapping$bio[i], "'; rerun FindEnrichment.")
+      }
+      as.character(stored$result.name[hit])
+    }, character(1))
+  } else {
+    # Reconstruct keys generated by older edgeRDE versions, without splitting them.
+    legacy <- gsub("-", "_", gsub("condition", "", paste0(
+      "condition", mapping$enrich.condition, "-condition", mapping$input.condition
+    )))
+    mapping$result.name <- vapply(seq_len(nrow(mapping)), function(i) {
+      candidates <- unique(c(mapping$result.name[i], legacy[i]))
+      hit <- candidates[candidates %in% keys]
+      if (length(hit) != 1L) {
+        stop("Missing or ambiguous enrichment result for biological group '",
+             mapping$bio[i], "'. Expected '", mapping$result.name[i],
+             "'; rerun FindEnrichment with matching biological metadata.")
+      }
+      hit
+    }, character(1))
+  }
+  if (any(!mapping$result.name %in% keys) || anyDuplicated(mapping$result.name)) {
+    stop("Enrichment mapping must identify one distinct, existing result per biological group.")
+  }
+  mapping
+}
+
 #' Find enriched genes between enrich and input samples
 #'
 #' @param object object.
@@ -372,19 +522,32 @@ normRUV <- function(data,
 #' between the two groups of samples, default: 1. 
 #' @param p.cutoff Filter genes by no more than \code{p.cutoff} adjusted p-value, default: 0.05. 
 #' @param only.pos Whether significant differential genes only consider genes with positive fold-change.
+#' @param biology.colname Optional biological group column in the object's sample
+#'   metadata. By default, use \code{bio} if present; otherwise infer the group
+#'   by removing the exact terminal \code{.<assay>} from each condition label.
+#'   Each biological group must have one input condition and one enrichment condition.
 #' @param ... Additional parameters can be passed to \code{edgeRDE}. 
 #' 
 #' @name FindEnrichment 
 #' @aliases FindEnrichment  FindEnrichment,Gretool,character,character,numeric,numeric-method
 #' 
-#' @return updated object 
+#' @return Updated object, with enrichment result names preserved and an explicit
+#'   condition-to-result mapping saved in \code{parameter$enrichment_map[[slot]]}.
+#'   Enrichment tables include \code{logFC.SE}; see \code{edgeRDE} for its
+#'   approximation and interpretation when logFC shrinkage is enabled.
 #' @export
 #'
 FindEnrichment <- function(object, slot=c("sample","spike_in"), norm.method, 
-                            logfc.cutoff=1, p.cutoff=0.05, only.pos=TRUE, ...) {
-  
-  contrast_df <- data.frame(Group1 = unique(grep(object@parameter$enrich.id, object$condition, value = TRUE)),
-                            Group2 = unique(grep(object@parameter$input.id, object$condition, value = TRUE)))
+                            logfc.cutoff=1, p.cutoff=0.05, only.pos=TRUE, ...,
+                            biology.colname = NULL) {
+
+  enrichment.map <- .enrichmentMap(
+    as.data.frame(SummarizedExperiment::colData(object)),
+    assay.colname = "enrich", biology.colname = biology.colname,
+    input.id = object@parameter$input.id, enrich.id = object@parameter$enrich.id
+  )
+  contrast_df <- data.frame(Group1 = enrichment.map$enrich.condition,
+                            Group2 = enrichment.map$input.condition)
   # extract sample or spike-in counts
   slot <- match.arg(slot, choices = c("sample","spike_in"))
   
@@ -414,7 +577,8 @@ FindEnrichment <- function(object, slot=c("sample","spike_in"), norm.method,
                     contrast.df = contrast_df,
                     norm.factors = factor.ls$normFactor,
                     adjust.factors = factor.ls$adjustFactor,
-                    logfc.cutoff = logfc.cutoff, p.cutoff = p.cutoff, ...)
+                    logfc.cutoff = logfc.cutoff, p.cutoff = p.cutoff,
+                    only.pos = only.pos, ...)
     } else {
       # if only norm factors were provided
       de <- edgeRDE(counts = counts_df,
@@ -422,14 +586,18 @@ FindEnrichment <- function(object, slot=c("sample","spike_in"), norm.method,
                     contrast.df = contrast_df,
                     norm.factors = factor.ls$normFactor,
                     design.formula = as.formula("~0+condition"),
-                    logfc.cutoff = logfc.cutoff, p.cutoff = p.cutoff, ...)
+                    logfc.cutoff = logfc.cutoff, p.cutoff = p.cutoff,
+                    only.pos = only.pos, ...)
     }
   } else {
     stop("One or both of \"normFactor\" and \"adjustFacotr\" should be provided.")
   }
   # save enrichment in object
+  enrichment.map$result.name <- names(de$res.ls)
+  enrichment.map <- .resolveEnrichmentMap(enrichment.map, de$res.ls, enrichment.map)
   object@enrichment[[slot]] <- de$res.ls
   object@enrichment_filtered[[slot]] <- de$res.sig.ls
+  object@parameter$enrichment_map[[slot]] <- enrichment.map
   
   return(object)
 }
@@ -537,43 +705,97 @@ UseNormalization <- function(object, slot=c("sample","spike_in"), method) {
   return(object)
 }
 
-#' Enrichment level of synthetic RNA 
+#' Enrichment level of synthetic RNA
 #'
-#' @param object object. 
-#' @param method Which normalization methods to perform. 
-#' @param log Whether to return \code{log2} values, default: TRUE. 
+#' @param object A Gretool object with synthetic RNA IDs supplied at construction.
+#' @param method Normalization method, such as \code{Raw}, \code{TC}, or
+#'   \code{TC_RUVs_k1}.
+#' @param log Whether to return enrichment and its standard error on the log2
+#'   scale (default: TRUE); otherwise return the fold-change scale.
+#' @param pseudo.count Positive offset added to each library's mean normalized
+#'   count before calculating the ratio, default: 1.
+#' @param biology.colname Optional biological group column in \code{colData}.
+#'   Use \code{bio} if present; otherwise infer groups from the exact terminal
+#'   \code{.<assay>} in condition labels.
+#' @param pair.colname Optional column identifying matched input/enrichment pairs
+#'   within each biological group. Each ID must occur once in each library.
+#'   NULL (default) treats libraries as independent, even if sizes are equal.
 #'
-#' @return enrichment level of synthetic RNA
+#' @details Libraries are identified by exact matches between the \code{enrich}
+#'   column in \code{colData} and the object's \code{input.id}/\code{enrich.id}.
+#'   Enrichment is calculated separately for each synthetic RNA and biological
+#'   group as \code{(mean_enrich + pseudo.count) / (mean_input + pseudo.count)}.
+#'   Unequal sample sizes are supported for independent libraries.
+#'
+#'   The standard error is a first-order (delta-method) approximation. Let E and
+#'   I be the library means, vE and vI their sample variances, nE and nI their
+#'   sizes, and p the pseudocount. For independent libraries, relative variance
+#'   is \code{vE / (nE * (E+p)^2) + vI / (nI * (I+p)^2)}. Its square root is
+#'   divided by \code{log(2)} for the log2 standard error, or multiplied by the
+#'   fold change for the fold-change standard error. Explicitly paired libraries
+#'   additionally subtract \code{2 * cEI / (n * (E+p) * (I+p))}, where cEI is
+#'   the sample covariance of paired replicate counts.
+#'   Uncertainty treats fitted normalization factors as fixed. If either library
+#'   has fewer than two samples, \code{se} is NA. This is the standard error of
+#'   the estimated enrichment, not the standard deviation of individual ratios.
+#'
+#' @return A data frame with one row per synthetic RNA and biological group:
+#'   \code{GeneID}, \code{bio}, \code{n_input}, \code{n_enrich}, \code{mean_input},
+#'   \code{mean_enrich}, \code{enrichment}, and \code{se}. The last two columns
+#'   use the scale selected by \code{log}. This replaces the sample-level matrix
+#'   returned before version 1.1.0.
 #' @export
 #'
 #' @importFrom SummarizedExperiment assay rowData
 #' @importFrom stringr str_extract
-synEnrichment <- function(object, method="TC", log=TRUE) {
-  
-  if (!any(SummarizedExperiment::rowData(object)$Synthetic)) {
+synEnrichment <- function(object, method="TC", log=TRUE, pseudo.count=1,
+                          biology.colname=NULL, pair.colname=NULL) {
+  syn_id <- SummarizedExperiment::rowData(object)$Synthetic
+  if (is.null(syn_id) || anyNA(syn_id) || !any(syn_id)) {
     stop("Synthetic RNA id not provided in the object")
   }
-  
+  if (!is.logical(log) || length(log) != 1L || is.na(log)) {
+    stop("log must be TRUE or FALSE.")
+  }
+  if (!is.numeric(pseudo.count) || length(pseudo.count) != 1L ||
+      !is.finite(pseudo.count) || pseudo.count <= 0) {
+    stop("pseudo.count must be a positive, finite number.")
+  }
+  if (!is.character(method) || length(method) != 1L || is.na(method)) {
+    stop("method must be a single normalization method name.")
+  }
+  metadata <- as.data.frame(SummarizedExperiment::colData(object))
+  mapping <- .enrichmentMap(metadata, "enrich", biology.colname,
+                            object@parameter$input.id, object@parameter$enrich.id)
+  if (!is.null(pair.colname) &&
+      (!is.character(pair.colname) || length(pair.colname) != 1L ||
+       is.na(pair.colname) || !pair.colname %in% names(metadata))) {
+    stop("pair.colname must name a column in colData(object).")
+  }
+
   # get raw counts
   counts_df <- SummarizedExperiment::assay(object)
-  
-  # method.curr[1]: scaling; method.curr[2]: RUV; method.curr[3]: number of k
-  method.curr <- unlist(strsplit(method, split = "_"))
-  
-  # check whether selected method can be provided
+  if (any(!is.finite(counts_df)) || any(counts_df < 0)) {
+    stop("Counts must be finite and non-negative.")
+  }
+
+  method.curr <- strsplit(method, split = "_", fixed = TRUE)[[1]]
   if (!method.curr[1] %in% c("Raw","TC","UQ","DESeq","TMM","PossionSeq")) {
-    stop("Scaling method: ", method.curr[1], " is not provided. It should be one of ", c("Raw","TC","UQ","DESeq","TMM","PossionSeq"))
+    stop("Unknown scaling method: ", method.curr[1], ".")
   }
-  if (length(method.curr) > 1 & !method.curr[2] %in% c("RUVg","RUVs","RUVse")) {
-    stop("RUV method: ", method.curr[2], " is not provided. It should be one of ", c("RUVg","RUVs","RUVse"))
+  use.ruv <- length(method.curr) == 3L
+  if (!length(method.curr) %in% c(1L, 3L) ||
+      (use.ruv && (!method.curr[2] %in% c("RUVg", "RUVs", "RUVse") ||
+                   !grepl("^k[1-9][0-9]*$", method.curr[3])))) {
+    stop("method must be a scaling method or '<scaling>_<RUVg|RUVs|RUVse>_k<number>'.")
   }
-  if (length(method.curr) > 2 & is.na(stringr::str_extract(method.curr[3],"k"))) {
-    stop("Use x number of factors to estimate unwanted variation as \"kx\", but not ", method.curr[3])
-  }  
-  if (length(method.curr) > 2 & as.numeric(stringr::str_extract(method.curr[3],"\\d")) > ncol(object)) {
-    stop("Number of required factors exceed, try least.")
-  } 
-  
+  if (use.ruv) {
+    ruv.k <- as.numeric(sub("^k", "", method.curr[3]))
+    if (!is.finite(ruv.k) || ruv.k >= ncol(object)) {
+      stop("The number of RUV factors must be less than the sample size.")
+    }
+  }
+
   # scaling
   if (method.curr[1] == "Raw") {
     counts_scale <- list(dataNorm=counts_df, normFactor=rep(1,ncol(counts_df)))
@@ -582,38 +804,112 @@ synEnrichment <- function(object, method="TC", log=TRUE) {
     counts_scale <- normScaling(counts_df)
   }
   
-  # RUV
-  sc_idx <- CreateGroupMatrix(object$condition)
-  enrich_idx <- CreateGroupMatrix(object$enrich)
-  if (method.curr[2] %in% c("RUVg", "RUVs", "RUVse")) {
-    
+  if (use.ruv) {
+    if (!"NegControl" %in% colnames(SummarizedExperiment::rowData(object))) {
+      stop("Define negative control genes with Gretool before RUV normalization.")
+    }
+    controls <- getGeneSet(object, "NegControl")
+    if (!length(controls)) stop("RUV normalization requires negative control genes.")
+    sc_idx <- CreateGroupMatrix(object$condition)
+    enrich_idx <- CreateGroupMatrix(metadata$enrich)
     sc.idx <- switch(method.curr[2],
                      "RUVg" = NULL,
                      "RUVs" = sc_idx,
                      "RUVse" = enrich_idx)
     counts_norm <- normRUV(counts_scale$dataNorm,
-                           control.idx = getGeneSet(object, "NegControl"),
+                           control.idx = controls,
                            sc.idx = sc.idx,
                            method = method.curr[2],
-                           k = as.numeric(gsub("k", "", method.curr[3])))
+                           k = ruv.k)
     
   } else {
     counts_norm <- counts_scale
   }
   
-  # calculate enrichment of synthetic RNA
   counts_norm <- counts_norm$dataNorm
-  syn_id <- SummarizedExperiment::rowData(object)$Synthetic
-  # add 1 offset to avoid zero division (in log-scale)
-  syn_en <- log2(counts_norm[syn_id, enrich_idx[1,]]+1) - log2(counts_norm[syn_id, enrich_idx[2,]]+1)
-  
-  if (log) {
-    syn_en <- syn_en
-  } else {
-    syn_en <- 2^syn_en
+  if (!identical(dimnames(counts_norm), dimnames(counts_df)) ||
+      any(!is.finite(counts_norm)) || any(counts_norm < 0)) {
+    stop("Normalization must return finite, non-negative counts with unchanged row and column names.")
   }
-  
-  return(syn_en)
+  synthetic <- counts_norm[syn_id, , drop = FALSE]
+  summaries <- lapply(seq_len(nrow(mapping)), function(i) {
+    input.idx <- which(metadata$enrich == object@parameter$input.id &
+                       metadata$condition == mapping$input.condition[i])
+    enrich.idx <- which(metadata$enrich == object@parameter$enrich.id &
+                        metadata$condition == mapping$enrich.condition[i])
+    if (!is.null(pair.colname)) {
+      input.pair <- as.character(metadata[[pair.colname]][input.idx])
+      enrich.pair <- as.character(metadata[[pair.colname]][enrich.idx])
+      if (anyNA(c(input.pair, enrich.pair)) || any(!nzchar(c(input.pair, enrich.pair))) ||
+          anyDuplicated(input.pair) || anyDuplicated(enrich.pair) ||
+          !setequal(input.pair, enrich.pair)) {
+        stop("Each pair ID must identify one input and one enrichment sample in group '",
+             mapping$bio[i], "'. Use pair.colname = NULL for independent libraries.")
+      }
+      input.idx <- input.idx[match(enrich.pair, input.pair)]
+    }
+    input <- synthetic[, input.idx, drop = FALSE]
+    enrich <- synthetic[, enrich.idx, drop = FALSE]
+    n_input <- ncol(input)
+    n_enrich <- ncol(enrich)
+    mean_input <- rowMeans(input)
+    mean_enrich <- rowMeans(enrich)
+    fold_change <- (mean_enrich + pseudo.count) / (mean_input + pseudo.count)
+    relative_variance <- rep(NA_real_, nrow(synthetic))
+    if (n_input >= 2L && n_enrich >= 2L) {
+      relative_variance <- apply(enrich, 1, stats::var) /
+        (n_enrich * (mean_enrich + pseudo.count)^2) +
+        apply(input, 1, stats::var) / (n_input * (mean_input + pseudo.count)^2)
+      if (!is.null(pair.colname)) {
+        covariance <- vapply(seq_len(nrow(synthetic)), function(j) {
+          stats::cov(enrich[j, ], input[j, ])
+        }, numeric(1))
+        relative_variance <- relative_variance - 2 * covariance /
+          (n_input * (mean_enrich + pseudo.count) * (mean_input + pseudo.count))
+      }
+      relative_variance <- pmax(relative_variance, 0)
+    }
+    data.frame(
+      GeneID = rownames(synthetic), bio = mapping$bio[i],
+      n_input = n_input, n_enrich = n_enrich,
+      mean_input = mean_input, mean_enrich = mean_enrich,
+      enrichment = if (log) log2(fold_change) else fold_change,
+      se = if (log) sqrt(relative_variance) / base::log(2) else
+        fold_change * sqrt(relative_variance),
+      row.names = NULL, stringsAsFactors = FALSE
+    )
+  })
+  return(do.call(rbind, summaries))
+}
+
+# Approximate log2 contrast SE, conditional on fitted dispersion and offsets.
+.logFCSE <- function(fit, contrast) {
+  design <- as.matrix(fit$design)
+  means <- as.matrix(fit$fitted.values)
+  contrast <- as.numeric(contrast)
+  if (nrow(design) != ncol(means) || length(contrast) != ncol(design) ||
+      any(!is.finite(contrast))) {
+    stop("The contrast and fitted design dimensions must agree.")
+  }
+  dispersion <- edgeR::expandAsMatrix(fit$dispersion, dim(means), byrow = FALSE)
+  weights <- means / (1 + dispersion * means)
+  if (!is.null(fit$weights)) {
+    weights <- weights * edgeR::expandAsMatrix(fit$weights, dim(means), byrow = TRUE)
+  }
+  se <- vapply(seq_len(nrow(means)), function(i) {
+    w <- weights[i, ]
+    if (any(!is.finite(w)) || any(w < 0)) return(NA_real_)
+    tryCatch({
+      information <- crossprod(design, design * w)
+      factor <- chol(information)
+      # ||R^(-T) c||^2 = c^T (X^T W X)^(-1) c, without explicit inversion.
+      z <- backsolve(factor, contrast, transpose = TRUE)
+      value <- sqrt(sum(z^2)) / log(2)
+      if (is.finite(value)) value else NA_real_
+    }, error = function(e) NA_real_)
+  }, numeric(1))
+  names(se) <- rownames(means)
+  se
 }
 
 #' Wrapper of edgeR procedure
@@ -635,7 +931,25 @@ synEnrichment <- function(object, method="TC", log=TRUE) {
 #' @param prior.count Average prior count to be added to observation to shrink the estimated log-fold-changes towards zero, default: 0.125.
 #' @param only.pos Only return positive genes in filtered results \code{res.sig.ls}, default: TRUE.
 #' 
-#' @return List containing differential analysis object, result table and filtered result table.  
+#' @return List containing differential analysis object, result table and filtered
+#'   result table. Tables produced with \code{contrast.df} also contain
+#'   \code{logFC.SE}, the approximate model-based standard error of the
+#'   underlying unshrunk log2 contrast. It is NA when the fitted information
+#'   matrix is singular or the estimate is non-finite.
+#'
+#' @details For each gene and contrast vector c, \code{logFC.SE} is
+#'   \code{sqrt(t(c) \%*\% solve(t(X) \%*\% W \%*\% X) \%*\% c) / log(2)}, where X is
+#'   the fitted design and W has diagonal entries \code{mu / (1 + dispersion * mu)}
+#'   (multiplied by observation weights, if supplied in the fit). Fitted means
+#'   are denoted by mu. The calculation treats estimated dispersions, normalization
+#'   offsets, and adjustment factors as fixed.
+#'
+#'   Existing \code{logFC} values retain the shrinkage controlled by
+#'   \code{prior.count}. Thus, when \code{prior.count > 0}, \code{logFC.SE} is
+#'   not the exact standard error of that shrunken estimate and should not be
+#'   used directly to form a confidence interval centered on it. With
+#'   \code{prior.count = 0}, the estimate and standard error refer to the same
+#'   unshrunk contrast. Tests specified through \code{coef} are unchanged.
 #' @export
 #'
 #' @import edgeR
@@ -694,6 +1008,7 @@ edgeRDE <- function(counts,
       contrast.mat <- limma::makeContrasts(contrasts = contrast.vec[i], levels=design.mat)
       # LRT 
       lrt.glm <- edgeR::glmLRT(fit.glm, contrast = contrast.mat)
+      lrt.glm$table$logFC.SE <- .logFCSE(fit.glm, drop(contrast.mat))
       
       # extract DE results
       res1 <- edgeR::topTags(lrt.glm, n = Inf, adjust.method = "BH")

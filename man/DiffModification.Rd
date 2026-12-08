@@ -19,11 +19,12 @@ DiffModification(
   p.cutoff = 0.05,
   pseudo.count = 0.125,
   eps = 1e-04,
-  shrink_lambda = 0
+  shrink_lambda = 0,
+  lfc.thresh = log2(1.3)
 )
 }
 \arguments{
-\item{object}{}
+\item{object}{A Gretool object containing counts and enrichment results.}
 
 \item{col.data}{\code{data.frame} with at least three columns (indicate condition, enrich and biological groups).
 Rows of \code{col.data} correspond to columns of \code{data}.}
@@ -43,6 +44,9 @@ first column vs. second column.}
 
 \item{enrich.id}{Enrich library id, must be consistent with the enrich column of \code{col.data}, e.g., "Enrich".}
 
+\item{norm}{Reserved for compatibility; currently unused. Select normalization
+using \code{norm.method}.}
+
 \item{adjust}{Whether to perform adjustment based on input expression levels.}
 
 \item{p.cutoff}{P values Cutoff for significant differential modification genes.}
@@ -52,9 +56,16 @@ first column vs. second column.}
 \item{eps}{Threshold to prevent negative values, default: 1e-4}
 
 \item{shrink_lambda}{Factor to control the shrinkage of expression size factor from input, default: 0.}
+
+\item{lfc.thresh}{Log2 fold-change threshold for significant differential modification, default: log2(1.3).}
 }
 \value{
-List of differential modification results
+Named list of differential modification tables, in the order of
+\code{contrast.df}, named \code{Group1_vs_Group2} (made unique if necessary).
+Each table contains group-specific enrichment logFC and FDR, their logFC
+difference (Group1 minus Group2), and \code{mod.logFC} and \code{mod.FDR}
+from the differential modification test. Tested genes without enrichment
+estimates are retained with missing enrichment values and classification.
 }
 \description{
 Differential modification by linear model test

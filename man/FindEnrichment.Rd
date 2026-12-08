@@ -12,7 +12,8 @@ FindEnrichment(
   logfc.cutoff = 1,
   p.cutoff = 0.05,
   only.pos = TRUE,
-  ...
+  ...,
+  biology.colname = NULL
 )
 }
 \arguments{
@@ -31,9 +32,17 @@ between the two groups of samples, default: 1.}
 \item{only.pos}{Whether significant differential genes only consider genes with positive fold-change.}
 
 \item{...}{Additional parameters can be passed to \code{edgeRDE}.}
+
+\item{biology.colname}{Optional biological group column in the object's sample
+metadata. By default, use \code{bio} if present; otherwise infer the group
+by removing the exact terminal \code{.<assay>} from each condition label.
+Each biological group must have one input condition and one enrichment condition.}
 }
 \value{
-updated object
+Updated object, with enrichment result names preserved and an explicit
+condition-to-result mapping saved in \code{parameter$enrichment_map[[slot]]}.
+Enrichment tables include \code{logFC.SE}; see \code{edgeRDE} for its
+approximation and interpretation when logFC shrinkage is enabled.
 }
 \description{
 Find enriched genes between enrich and input samples

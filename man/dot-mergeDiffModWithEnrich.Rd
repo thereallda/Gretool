@@ -6,25 +6,27 @@
 \usage{
 .mergeDiffModWithEnrich(
   diffmod_res,
-  enrich_list,
-  contrast_name,
-  fc.thresh = log2(1.2),
+  enrich1,
+  enrich2,
+  group1,
+  group2,
+  lfc.thresh = log2(1.2),
   p.thresh = 0.05
 )
 }
 \arguments{
 \item{diffmod_res}{Table of differential modification results from \code{DiffModification}.}
 
-\item{enrich_list}{Enriched genes from \code{FindEnrichment}}
+\item{enrich1, enrich2}{Enrichment result tables for Group1 and Group2.}
 
-\item{contrast_name}{Contrast name, e.g., "A_B".}
+\item{group1, group2}{Explicit biological group labels; these are never split.}
 
-\item{fc.thresh}{Fold-change threshold for significant differential modification.}
+\item{lfc.thresh}{Log2 fold-change threshold for significant differential modification.}
 
 \item{p.thresh}{P values threshold for significant differential modification.}
 }
 \value{
-list
+A merged data frame retaining all tested genes.
 }
 \description{
 Merge differential modification data with enrichment data

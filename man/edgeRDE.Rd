@@ -47,8 +47,27 @@ between the two groups of samples, default: 1.}
 \item{only.pos}{Only return positive genes in filtered results \code{res.sig.ls}, default: TRUE.}
 }
 \value{
-List containing differential analysis object, result table and filtered result table.
+List containing differential analysis object, result table and filtered
+result table. Tables produced with \code{contrast.df} also contain
+\code{logFC.SE}, the approximate model-based standard error of the
+underlying unshrunk log2 contrast. It is NA when the fitted information
+matrix is singular or the estimate is non-finite.
 }
 \description{
 Wrapper of edgeR procedure
+}
+\details{
+For each gene and contrast vector c, \code{logFC.SE} is
+\code{sqrt(t(c) \%*\% solve(t(X) \%*\% W \%*\% X) \%*\% c) / log(2)}, where X is
+the fitted design and W has diagonal entries \code{mu / (1 + dispersion * mu)}
+(multiplied by observation weights, if supplied in the fit). Fitted means
+are denoted by mu. The calculation treats estimated dispersions, normalization
+offsets, and adjustment factors as fixed.
+
+Existing \code{logFC} values retain the shrinkage controlled by
+\code{prior.count}. Thus, when \code{prior.count > 0}, \code{logFC.SE} is
+not the exact standard error of that shrunken estimate and should not be
+used directly to form a confidence interval centered on it. With
+\code{prior.count = 0}, the estimate and standard error refer to the same
+unshrunk contrast. Tests specified through \code{coef} are unchanged.
 }
